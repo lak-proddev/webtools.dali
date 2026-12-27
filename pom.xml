@@ -30,6 +30,8 @@
   <properties>
     <tycho.scmUrl>scm:git:git://git.eclipse.org/gitroot/dali/webtools.dali.git</tycho.scmUrl>
     <eclipselink-jpql.version>5.0.2</eclipselink-jpql.version>
+    <eclipselink.version>2.7.16</eclipselink.version>
+    <eclipselink-asm.version>9.8.0</eclipselink-asm.version>
   </properties>
 
   <repositories>
@@ -73,14 +75,72 @@
   </repositories>
 
   <!--
-    EclipseLink publishes no p2 site for 3.x and later, so the JPQL parser comes
-    from Maven Central. Declared here, not in wtp-parent, so it affects Dali only.
+    EclipseLink publishes no usable p2 site any more, so its bundles come from
+    Maven Central. Declared here, not in wtp-parent, so it affects Dali only.
+    The runtime bundles stay on 2.7.x: 3.x and later use jakarta.*, while the DDL
+    and schema generation code uses javax.*. Only the JPQL parser can move alone.
+    The exclusions keep their Maven dependencies out of the target platform.
   -->
   <dependencies>
     <dependency>
       <groupId>org.eclipse.persistence</groupId>
       <artifactId>org.eclipse.persistence.jpa.jpql</artifactId>
       <version>${eclipselink-jpql.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.persistence</groupId>
+      <artifactId>org.eclipse.persistence.core</artifactId>
+      <version>${eclipselink.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.persistence</groupId>
+      <artifactId>org.eclipse.persistence.jpa</artifactId>
+      <version>${eclipselink.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.persistence</groupId>
+      <artifactId>org.eclipse.persistence.moxy</artifactId>
+      <version>${eclipselink.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.persistence</groupId>
+      <artifactId>org.eclipse.persistence.antlr</artifactId>
+      <version>${eclipselink.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.eclipse.persistence</groupId>
+      <artifactId>org.eclipse.persistence.asm</artifactId>
+      <version>${eclipselink-asm.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
   </dependencies>
 
@@ -92,6 +152,44 @@
         <artifactId>target-platform-configuration</artifactId>
         <configuration>
           <pomDependencies>consider</pomDependencies>
+          <!-- hide older EclipseLink bundles that other p2 sites bring in (e.g. releases/2022-03) -->
+          <filters>
+            <filter>
+              <type>eclipse-plugin</type>
+              <id>org.eclipse.persistence.core</id>
+              <restrictTo>
+                <versionRange>[2.7.16,3.0.0)</versionRange>
+              </restrictTo>
+            </filter>
+            <filter>
+              <type>eclipse-plugin</type>
+              <id>org.eclipse.persistence.jpa</id>
+              <restrictTo>
+                <versionRange>[2.7.16,3.0.0)</versionRange>
+              </restrictTo>
+            </filter>
+            <filter>
+              <type>eclipse-plugin</type>
+              <id>org.eclipse.persistence.moxy</id>
+              <restrictTo>
+                <versionRange>[2.7.16,3.0.0)</versionRange>
+              </restrictTo>
+            </filter>
+            <filter>
+              <type>eclipse-plugin</type>
+              <id>org.eclipse.persistence.antlr</id>
+              <restrictTo>
+                <versionRange>[3.5.3,4.0.0)</versionRange>
+              </restrictTo>
+            </filter>
+            <filter>
+              <type>eclipse-plugin</type>
+              <id>org.eclipse.persistence.asm</id>
+              <restrictTo>
+                <versionRange>[9.8.0,10.0.0)</versionRange>
+              </restrictTo>
+            </filter>
+          </filters>
         </configuration>
       </plugin>
       <plugin>
