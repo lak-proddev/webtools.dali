@@ -1,0 +1,7 @@
+# debugging options for the plug-in org.eclipse.jpt.jpa.eclipselink.core
+
+# turn on debugging for the plug-in org.eclipse.jpt.jpa.eclipselink.core
+org.eclipse.jpt.jpa.eclipselink.core/debug=true
+
+# trace the classpath used to generate tables from entities
+org.eclipse.jpt.jpa.eclipselink.core/debug/DDLGenerator=false

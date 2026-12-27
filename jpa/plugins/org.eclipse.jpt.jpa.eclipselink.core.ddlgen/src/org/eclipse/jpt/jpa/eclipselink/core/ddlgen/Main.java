@@ -14,6 +14,8 @@ import static java.util.logging.Level.SEVERE;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -21,14 +23,11 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.logging.Level;
 
-import javax.persistence.EntityManagerFactory;
-import javax.persistence.Persistence;
-
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.dynamic.DynamicClassLoader;
 
 /** 
- * This class creates a EclipseLink <code>EntityManagerFactory</code>, 
+ * This class creates an EclipseLink <code>EntityManagerFactory</code>, 
  * and executes the DDL generator with the command set in the properties: 
  *     <code>eclipselink.ddl-generation.output-mode</code> 
  *     <code>eclipselink.application-location</code>
@@ -38,6 +37,11 @@ import org.eclipse.persistence.dynamic.DynamicClassLoader;
  *     [-p propertiesFilePath] - properties for EclipseLink EntityManager
  *     [-debug] - debug mode
  *     [-dynamic] - use the org.eclipse.persistence.dynamic.DynamicClassLoader
+ *     [-jakarta] - use the jakarta.persistence API (EclipseLink 3.0 and later)
+ *                  instead of the javax.persistence API
+ * 
+ * The persistence API is called by reflection, so that this one class works with
+ * both APIs. Only the one used by the project is on the classpath.
  *  
  *  Example of a properties file:
  *  	eclipselink.jdbc.bind-parameters=false
@@ -57,7 +61,9 @@ import org.eclipse.persistence.dynamic.DynamicClassLoader;
  */
 public class Main
 {
-	protected EntityManagerFactory entityManagerFactory;
+	private static final String JAVAX_PERSISTENCE = "javax.persistence"; //$NON-NLS-1$
+	private static final String JAKARTA_PERSISTENCE = "jakarta.persistence"; //$NON-NLS-1$
+
 	private Map<String, Object> eclipseLinkProperties;
 	private String eclipseLinkPropertiesPath;
 	private boolean isDebugMode;
@@ -65,7 +71,15 @@ public class Main
 	// ********** constructors **********
 	
 	public static void main(String[] args) {
-		new Main().execute(args);
+		try {
+			new Main().execute(args);
+		}
+		catch (Throwable t) {
+			System.err.println("\nTable generation failed: " + t); //$NON-NLS-1$
+			t.printStackTrace();
+			// exit explicitly: threads left running by the JDBC driver must not keep the VM alive
+			System.exit(1);
+		}
 	}
 
 	private Main() {
@@ -74,36 +88,59 @@ public class Main
 
 	// ********** behavior **********
 	
-	protected void execute(String[] args) {
-		this.initializeWith(args);
-		
-		this.entityManagerFactory = this.buildEntityManagerFactory(this.getPUName(args), this.eclipseLinkProperties);
-		this.generate();
-		this.closeEntityManagerFactory();
-		
-		this.dispose();
-		return;
+	protected void execute(String[] args) throws Exception {
+		try {
+			this.initializeWith(args);
+			this.generate(this.getPersistenceApi(args), this.getPUName(args));
+		}
+		finally {
+			// the properties file holds the database password, so delete it after a failure too
+			this.dispose();
+		}
 	}
 	
-	private void generate() {
+	private void generate(String persistenceApi, String puName) throws Exception {
+		System.out.println("Generating tables for persistence unit \"" + puName + "\" with " + persistenceApi); //$NON-NLS-1$ //$NON-NLS-2$
+
+		Class<?> persistenceClass = this.loadClass(persistenceApi + ".Persistence"); //$NON-NLS-1$
+		Class<?> factoryClass = this.loadClass(persistenceApi + ".EntityManagerFactory"); //$NON-NLS-1$
+		Class<?> managerClass = this.loadClass(persistenceApi + ".EntityManager"); //$NON-NLS-1$
+
+		Object factory = this.invoke(
+				persistenceClass.getMethod("createEntityManagerFactory", String.class, Map.class), //$NON-NLS-1$
+				null, puName, this.eclipseLinkProperties);
 		// create an EM to generate schema.
-		this.entityManagerFactory.createEntityManager().close();
+		Object manager = this.invoke(factoryClass.getMethod("createEntityManager"), factory); //$NON-NLS-1$
+		this.invoke(managerClass.getMethod("close"), manager); //$NON-NLS-1$
+		this.invoke(factoryClass.getMethod("close"), factory); //$NON-NLS-1$
 	}
 	
-	private EntityManagerFactory buildEntityManagerFactory(String puName,  Map<String, Object> properties) {
-		return Persistence.createEntityManagerFactory(puName, properties);
+	private Class<?> loadClass(String className) throws ClassNotFoundException {
+		return Class.forName(className, true, Thread.currentThread().getContextClassLoader());
 	}
 	
-	private void closeEntityManagerFactory() {
-		this.entityManagerFactory.close();
+	/**
+	 * Call the method and throw the original exception if it fails,
+	 * not the reflection wrapper.
+	 */
+	private Object invoke(Method method, Object target, Object... arguments) throws Exception {
+		try {
+			return method.invoke(target, arguments);
+		}
+		catch (InvocationTargetException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof Error) {
+				throw (Error) cause;
+			}
+			throw (Exception) cause;
+		}
 	}
 	
 	private void initializeWith(String[] args) {
+		this.isDebugMode = this.getDebugMode(args);
 		this.eclipseLinkPropertiesPath = this.getEclipseLinkPropertiesPath(args);
 		this.eclipseLinkProperties = this.getProperties(this.eclipseLinkPropertiesPath);
 		this.setDynamicClassLoaderProperty(args);
-
-		this.isDebugMode = this.getDebugMode(args);
 	}
 
 	private void setDynamicClassLoaderProperty(String[] args) {
@@ -117,7 +154,7 @@ public class Main
 	}
 
 	private void dispose() {
-		if( ! this.isDebugMode) {
+		if( ! this.isDebugMode && this.eclipseLinkPropertiesPath != null) {
 			new File(this.eclipseLinkPropertiesPath).delete();
 		}
 	}
@@ -141,11 +178,11 @@ public class Main
 	}
 
     private Set<Entry<Object, Object>> loadEclipseLinkProperties(String eclipseLinkPropertiesPath) throws IOException {
-        FileInputStream stream = new FileInputStream(eclipseLinkPropertiesPath);
-        
         Properties properties = new Properties();
-        properties.load(stream);
-        
+        // close the file, or Windows cannot delete it later
+        try (FileInputStream stream = new FileInputStream(eclipseLinkPropertiesPath)) {
+            properties.load(stream);
+        }
         return properties.entrySet();
 	}
 	
@@ -169,6 +206,10 @@ public class Main
 	
 	private boolean getEclipseLinkDynamic(String[] args) {
 		return this.argumentExists("-dynamic", args); //$NON-NLS-1$
+	}
+	
+	private String getPersistenceApi(String[] args) {
+		return this.argumentExists("-jakarta", args) ? JAKARTA_PERSISTENCE : JAVAX_PERSISTENCE; //$NON-NLS-1$
 	}
 	
 	private String getArgumentValue(String argument, String[] args) {

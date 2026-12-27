@@ -16,7 +16,6 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 
@@ -31,11 +30,13 @@ import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.jdt.launching.IJavaLaunchConfigurationConstants;
 import org.eclipse.jdt.launching.IRuntimeClasspathEntry;
 import org.eclipse.jpt.common.core.internal.gen.AbstractJptGenerator;
+import org.eclipse.jpt.common.core.internal.utility.JavaProjectTools;
 import org.eclipse.jpt.common.core.resource.xml.JptXmlResource;
 import org.eclipse.jpt.jpa.core.JpaPlatform;
 import org.eclipse.jpt.jpa.core.JpaProject;
 import org.eclipse.jpt.jpa.core.context.persistence.PersistenceXmlEnumValue;
 import org.eclipse.jpt.jpa.db.ConnectionProfile;
+import org.eclipse.jpt.jpa.eclipselink.core.JptJpaEclipseLinkCoreMessages;
 import org.eclipse.jpt.jpa.eclipselink.core.context.persistence.EclipseLinkConnection;
 import org.eclipse.jpt.jpa.eclipselink.core.context.persistence.EclipseLinkCustomization;
 import org.eclipse.jpt.jpa.eclipselink.core.context.persistence.EclipseLinkDdlGenerationType;
@@ -45,7 +46,9 @@ import org.eclipse.jpt.jpa.eclipselink.core.context.persistence.EclipseLinkOutpu
 import org.eclipse.jpt.jpa.eclipselink.core.context.persistence.EclipseLinkSchemaGeneration;
 import org.eclipse.jpt.jpa.eclipselink.core.internal.EclipseLinkJpaPlatformFactory2_1;
 import org.eclipse.jpt.jpa.eclipselink.core.internal.EclipseLinkJpaPlatformFactory.EclipseLinkJpaPlatformVersion;
+import org.eclipse.jpt.jpa.eclipselink.core.internal.plugin.JptJpaEclipseLinkCorePlugin;
 import org.eclipse.osgi.util.ManifestElement;
+import org.eclipse.osgi.util.NLS;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleException;
 
@@ -61,6 +64,9 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 	public static final String FALSE = "false";	  //$NON-NLS-1$
 	public static final String NONE = "NONE";	  //$NON-NLS-1$
 	private static final String DYNAMIC_PROGRAM_ARGUMENT = "-dynamic"; 	  //$NON-NLS-1$
+	private static final String JAKARTA_PROGRAM_ARGUMENT = "-jakarta"; 	  //$NON-NLS-1$
+
+	private static final String TRACE_OPTION = "DDLGenerator"; //$NON-NLS-1$
 
 	private final String puName;
 	private final JpaProject jpaProject;
@@ -91,9 +97,28 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 	protected String getBootstrapJarPrefix() {
 		return ECLIPSELINK_DDL_GEN_JAR_PREFIX;
 	}
+
+	/**
+	 * Use the jar of the active bundle. An update can leave older versions in the
+	 * plugins directory, and searching it by name could return one of those.
+	 */
+	@Override
+	protected IPath buildBootstrapJarPath() {
+		if ( ! Platform.inDevelopmentMode()) {
+			Bundle bundle = Platform.getBundle(DDL_GEN_PACKAGE_NAME);
+			IPath path = (bundle == null) ? null : this.getClassPath(bundle);
+			if (path != null && path.toFile().isFile()) {
+				return path;
+			}
+		}
+		return super.buildBootstrapJarPath();
+	}
 	
 	@Override
 	protected void preGenerate(IProgressMonitor monitor) {
+		// check first, so that a failure leaves the connection and the project untouched
+		this.checkJakartaClasspath();
+
 		SubMonitor sm = SubMonitor.convert(monitor, 2);
 		//disconnect since the runtime provider will need to connect to generate the tables
 		ConnectionProfile cp = this.getConnectionProfile();
@@ -129,6 +154,7 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 		this.appendPropertiesFileArgument(programArguments);
 		this.appendDebugArgument(programArguments);
 		this.appendDynamicArgument(programArguments);
+		this.appendJakartaArgument(programArguments);
 	}
 
 	private void appendPuNameArgument(StringBuffer sb) {
@@ -149,6 +175,12 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 		}
 	}
 
+	private void appendJakartaArgument(StringBuffer sb) {
+		if (this.isJakartaProject()) {
+			sb.append(' ').append(JAKARTA_PROGRAM_ARGUMENT);
+		}
+	}
+
 	@Override
 	protected List<String> buildClasspath() throws CoreException {
 		List<String> classpath = new ArrayList<String>();
@@ -166,6 +198,7 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 		if(this.metaInfIsNotOnClasspath()) {
 			classpath.add(this.getMetaInfClasspathEntry().getMemento());
 		}
+		this.trace("classpath: {0}", classpath); //$NON-NLS-1$
 		return classpath;
 	}
 
@@ -353,13 +386,24 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 
 	// ********** Bundles *********
 
+	/**
+	 * Return the EclipseLink bundles to add after the project's own classpath.
+	 * They are EclipseLink 2.7, which only works with <code>javax.persistence</code>,
+	 * so a Jakarta project has to bring its own EclipseLink.
+	 * 
+	 * @see #checkJakartaClasspath()
+	 */
 	private Collection<String> getPersistenceOsgiBundlesMemento() throws CoreException {
 
-		Collection<String> result = new HashSet<String>();
-		// Prefer the jakarta.persistence bundle (JPA 3.x); fall back to javax.persistence (JPA 2.x).
-		String persistenceBundle = jakartaPersistenceBundleExists() ? JAKARTA_PERSISTENCE_BUNDLE
-				: (javaxPersistenceBundleExists() ? JAVAX_PERSISTENCE_BUNDLE : null);
-		if (persistenceBundle != null) {
+		Collection<String> result = new ArrayList<String>();
+		if (this.isJakartaProject()) {
+			return result;
+		}
+		String persistenceBundle = this.getJavaxPersistenceBundleName();
+		if (persistenceBundle == null) {
+			this.trace("no javax.persistence bundle found: using only the EclipseLink of project {0}", this.getProject().getName()); //$NON-NLS-1$
+		}
+		else {
 			result.add(this.getBundleClasspathEntry(persistenceBundle).getMemento());
 			result.add(this.getBundleClasspathEntry(ORG_ECLIPSE_PERSISTENCE_CORE_BUNDLE).getMemento());
 			result.add(this.getBundleClasspathEntry(ORG_ECLIPSE_PERSISTENCE_ASM_BUNDLE).getMemento());
@@ -420,12 +464,39 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 		return null;
 	}
 	
-	private boolean jakartaPersistenceBundleExists() {
-		return Platform.getBundle(JAKARTA_PERSISTENCE_BUNDLE) != null;
+	/**
+	 * Return the name of the bundle that provides the <code>javax.persistence</code>
+	 * packages, or <code>null</code> if there is none.
+	 */
+	private String getJavaxPersistenceBundleName() {
+		if (Platform.getBundle(JAVAX_PERSISTENCE_BUNDLE) != null) {
+			return JAVAX_PERSISTENCE_BUNDLE;
+		}
+		// jakarta.persistence 2.x still has the javax.persistence packages, 3.0 and later do not
+		Bundle bundle = Platform.getBundle(JAKARTA_PERSISTENCE_BUNDLE);
+		return (bundle != null && bundle.getVersion().getMajor() < 3) ? JAKARTA_PERSISTENCE_BUNDLE : null;
 	}
 
-	private boolean javaxPersistenceBundleExists() {
-		return Platform.getBundle(JAVAX_PERSISTENCE_BUNDLE) != null;
+	/**
+	 * A Jakarta project needs the Jakarta Persistence API and EclipseLink on its own
+	 * classpath. Report it clearly if they are missing, instead of failing in the launched VM.
+	 */
+	private void checkJakartaClasspath() {
+		if ( ! this.isJakartaProject()) {
+			return;
+		}
+		for (String typeName : JAKARTA_REQUIRED_TYPES) {
+			if (JavaProjectTools.findType(this.getJavaProject(), typeName) == null) {
+				this.trace("type not found on the project classpath: {0}", typeName); //$NON-NLS-1$
+				throw new IllegalStateException(NLS.bind(
+						JptJpaEclipseLinkCoreMessages.ECLIPSELINK_DDL_GENERATOR__JAKARTA_ECLIPSELINK_MISSING,
+						this.getProject().getName()));
+			}
+		}
+	}
+
+	private void trace(String message, Object... args) {
+		JptJpaEclipseLinkCorePlugin.instance().trace(TRACE_OPTION, message, args);
 	}
 
 	/**
@@ -444,4 +515,10 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 	private static final String ORG_ECLIPSE_PERSISTENCE_ASM_BUNDLE = "org.eclipse.persistence.asm";	//$NON-NLS-1$
 	private static final String ORG_ECLIPSE_PERSISTENCE_ANTLR_BUNDLE = "org.eclipse.persistence.antlr";	//$NON-NLS-1$
 	private static final String ORG_ECLIPSE_PERSISTENCE_JPA_BUNDLE = "org.eclipse.persistence.jpa";	//$NON-NLS-1$
+
+	private static final String[] JAKARTA_REQUIRED_TYPES = {
+			"jakarta.persistence.Persistence", //$NON-NLS-1$
+			"org.eclipse.persistence.dynamic.DynamicClassLoader", //$NON-NLS-1$
+			"org.eclipse.persistence.jpa.PersistenceProvider" //$NON-NLS-1$
+		};
 }

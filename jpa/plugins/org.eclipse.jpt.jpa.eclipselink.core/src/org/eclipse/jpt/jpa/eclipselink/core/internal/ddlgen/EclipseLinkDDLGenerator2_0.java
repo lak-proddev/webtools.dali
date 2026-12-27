@@ -30,7 +30,8 @@ import org.eclipse.jpt.jpa.eclipselink.core.context.persistence.EclipseLinkOutpu
 public class EclipseLinkDDLGenerator2_0 extends EclipseLinkAbstractDDLGenerator
 {
 	static final String VALIDATION_MODE_PROPERTY          = "javax.persistence.validation.mode";  //$NON-NLS-1$
-	static final String JAKARTA_VALIDATION_MODE_PROPERTY  = "jakarta.persistence.validation.mode"; //$NON-NLS-1$
+	private static final String JAVAX_PREFIX   = "javax.";    //$NON-NLS-1$
+	private static final String JAKARTA_PREFIX = "jakarta.";  //$NON-NLS-1$
 
 	// ********** constructors **********
 
@@ -45,7 +46,7 @@ public class EclipseLinkDDLGenerator2_0 extends EclipseLinkAbstractDDLGenerator
 		super.buildAllProperties(properties);
 
 		this.putProperty(properties,
-			this.isJakartaProject() ? JAKARTA_VALIDATION_MODE_PROPERTY : VALIDATION_MODE_PROPERTY,
+			this.getPersistencePropertyKey(VALIDATION_MODE_PROPERTY),
 			NONE);
 	}
 
@@ -64,16 +65,24 @@ public class EclipseLinkDDLGenerator2_0 extends EclipseLinkAbstractDDLGenerator
 		ConnectionProfile cp = this.getConnectionProfile();
 
 		this.putProperty(properties, 
-			Connection2_0.PERSISTENCE_JDBC_DRIVER,
+			this.getPersistencePropertyKey(Connection2_0.PERSISTENCE_JDBC_DRIVER),
 			(cp == null) ? "" : cp.getDriverClassName()); //$NON-NLS-1$
 		this.putProperty(properties,
-			Connection2_0.PERSISTENCE_JDBC_URL,
+			this.getPersistencePropertyKey(Connection2_0.PERSISTENCE_JDBC_URL),
 			(cp == null) ? "" : cp.getURL()); //$NON-NLS-1$
 		this.putProperty(properties,
-			Connection2_0.PERSISTENCE_JDBC_USER,
+			this.getPersistencePropertyKey(Connection2_0.PERSISTENCE_JDBC_USER),
 			(cp == null) ? "" : cp.getUserName()); //$NON-NLS-1$
 		this.putProperty(properties,
-			Connection2_0.PERSISTENCE_JDBC_PASSWORD,
+			this.getPersistencePropertyKey(Connection2_0.PERSISTENCE_JDBC_PASSWORD),
 			(cp == null) ? "" : cp.getUserPassword()); //$NON-NLS-1$
+	}
+
+	/**
+	 * EclipseLink 3.0 and later ignore the <code>javax.persistence</code> property names,
+	 * so use the matching <code>jakarta.persistence</code> name for a Jakarta project.
+	 */
+	private String getPersistencePropertyKey(String javaxKey) {
+		return this.isJakartaProject() ? JAKARTA_PREFIX + javaxKey.substring(JAVAX_PREFIX.length()) : javaxKey;
 	}
 }

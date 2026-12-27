@@ -23,6 +23,8 @@ public class JptJpaEclipseLinkCoreMessages {
 
 	public static String ECLIPSELINK_STATIC_WEAVING_BUILDER__STATIC_WEAVING_FAILED;
 
+	public static String ECLIPSELINK_DDL_GENERATOR__JAKARTA_ECLIPSELINK_MISSING;
+
 	private JptJpaEclipseLinkCoreMessages() {
 		throw new UnsupportedOperationException();
 	}
