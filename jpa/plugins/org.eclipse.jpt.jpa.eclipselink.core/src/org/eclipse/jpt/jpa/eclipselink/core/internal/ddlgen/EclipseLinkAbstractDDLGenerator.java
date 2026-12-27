@@ -409,6 +409,8 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 			result.add(this.getBundleClasspathEntry(ORG_ECLIPSE_PERSISTENCE_ASM_BUNDLE).getMemento());
 			result.add(this.getBundleClasspathEntry(ORG_ECLIPSE_PERSISTENCE_ANTLR_BUNDLE).getMemento());
 			result.add(this.getBundleClasspathEntry(ORG_ECLIPSE_PERSISTENCE_JPA_BUNDLE).getMemento());
+			// parses the named queries; it needs Java 17, but is not loaded if there are none
+			result.add(this.getBundleClasspathEntry(ORG_ECLIPSE_PERSISTENCE_JPQL_BUNDLE).getMemento());
 		}
 		return result;
 	}
@@ -515,6 +517,7 @@ public abstract class EclipseLinkAbstractDDLGenerator extends AbstractJptGenerat
 	private static final String ORG_ECLIPSE_PERSISTENCE_ASM_BUNDLE = "org.eclipse.persistence.asm";	//$NON-NLS-1$
 	private static final String ORG_ECLIPSE_PERSISTENCE_ANTLR_BUNDLE = "org.eclipse.persistence.antlr";	//$NON-NLS-1$
 	private static final String ORG_ECLIPSE_PERSISTENCE_JPA_BUNDLE = "org.eclipse.persistence.jpa";	//$NON-NLS-1$
+	private static final String ORG_ECLIPSE_PERSISTENCE_JPQL_BUNDLE = "org.eclipse.persistence.jpa.jpql";	//$NON-NLS-1$
 
 	private static final String[] JAKARTA_REQUIRED_TYPES = {
 			"jakarta.persistence.Persistence", //$NON-NLS-1$
